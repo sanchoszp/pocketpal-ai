@@ -1,0 +1,70 @@
+name: Build PocketPal Android APK (arm64-v8a, Source / Plus unlocked)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'yarn'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Install JS dependencies
+        run: |
+          corepack enable
+          yarn install --frozen-lockfile
+          if [ ! -f .env ] && [ -f .env.example ]; then cp .env.example .env; fi
+
+      - name: Build arm64-v8a Release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a \
+            -x lintVitalRelease \
+            --no-daemon
+
+      - name: Ensure APK is signed for sideloading
+        run: |
+          APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          echo "Found APK: $APK"
+          if echo "$APK" | grep -q "unsigned"; then
+            keytool -genkeypair -v \
+              -keystore pocketpal-local.keystore \
+              -alias pocketpal \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass pocketpal123 -keypass pocketpal123 \
+              -dname "CN=PocketPal Local,O=Local,C=UA"
+            BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+            "$BUILD_TOOLS/zipalign" -f 4 "$APK" android/app/build/outputs/apk/release/pocketpal-arm64-signed.apk
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks pocketpal-local.keystore \
+              --ks-pass pass:pocketpal123 \
+              --key-pass pass:pocketpal123 \
+              android/app/build/outputs/apk/release/pocketpal-arm64-signed.apk
+            rm -f "$APK"
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketpal-arm64-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
