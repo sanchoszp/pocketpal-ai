@@ -33,6 +33,15 @@ jobs:
           yarn install --frozen-lockfile
           if [ ! -f .env ] && [ -f .env.example ]; then cp .env.example .env; fi
 
+      - name: Disable Google Services plugin (no google-services.json needed)
+        run: |
+          for f in android/app/build.gradle android/app/build.gradle.kts; do
+            if [ -f "$f" ]; then
+              sed -i '/com\.google\.gms\.google-services/d' "$f"
+              sed -i '/firebase-crashlytics/d' "$f"
+            fi
+          done
+
       - name: Build arm64-v8a Prod Release APK
         working-directory: android
         run: |
@@ -41,7 +50,6 @@ jobs:
             -PreactNativeArchitectures=arm64-v8a \
             -x lintVitalProdRelease \
             -x lintVitalAnalyzeProdRelease \
-            -x :app:processProdReleaseGoogleServices \
             --no-daemon
 
       - name: Ensure APK is signed for sideloading
